@@ -1,0 +1,40 @@
+{
+  "cli": {
+    "version": ">= 7.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "ios": { "simulator": false }
+    },
+    "production": {
+      "ios": {
+        "autoIncrement": true,
+        "credentialsSource": "remote"
+      },
+      "android": {
+        "autoIncrement": true,
+        "credentialsSource": "remote",
+        "buildType": "app-bundle"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "appleId": "dev@arthlogic.in",
+        "ascAppId": "com.arthlogic.app",
+        "appleTeamId": "ARTHLOGIC01"
+      },
+      "android": {
+        "serviceAccountKeyPath": "./google-service-account.json",
+        "track": "production"
+      }
+    }
+  }
+}

@@ -1,0 +1,77 @@
+groups:
+  - name: arthlogic.trading
+    interval: 30s
+    rules:
+      # Order service SLOs
+      - alert: OrderServiceHighErrorRate
+        expr: rate(http_requests_total{service="order-service",status=~"5.."}[5m]) / rate(http_requests_total{service="order-service"}[5m]) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Order service error rate >1% for 2 minutes"
+          runbook: "https://docs.arthlogic.in/runbooks/order-service-errors"
+
+      - alert: OrderServiceHighLatency
+        expr: histogram_quantile(0.99, rate(http_request_duration_seconds_bucket{service="order-service"}[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Order service p99 latency >2s"
+
+      # Risk service SLOs
+      - alert: RiskServiceP99High
+        expr: histogram_quantile(0.99, rate(http_request_duration_seconds_bucket{service="risk-service"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Risk service p99 latency >50ms (SLO breach)"
+          runbook: "https://docs.arthlogic.in/runbooks/risk-service-latency"
+
+      # Kill switch active
+      - alert: GlobalKillSwitchActive
+        expr: arthlogic_kill_switch_global == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GLOBAL KILL SWITCH IS ACTIVE — All trading halted"
+
+      # Auth service
+      - alert: AuthServiceHighFailedLogins
+        expr: rate(arthlogic_auth_login_failures_total[5m]) > 10
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High rate of failed login attempts — possible brute force"
+
+      # Kafka consumer lag
+      - alert: KafkaConsumerLagHigh
+        expr: kafka_consumer_group_lag{topic=~"order.*|risk.*"} > 10000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka consumer lag >10k for critical topics"
+
+      # Database connection pool
+      - alert: DatabasePoolExhausted
+        expr: arthlogic_pg_pool_waiting > 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL connection pool queue >5 — pool exhausted"
+
+      # Broker token expiry
+      - alert: BrokerTokenExpiringSOon
+        expr: arthlogic_broker_token_expires_in_seconds < 3600
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zerodha broker token expiring in <1 hour"

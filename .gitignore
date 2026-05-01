@@ -1,0 +1,52 @@
+# Node
+node_modules
+dist
+build
+.turbo
+coverage
+
+# Env files (real .env; .env.example is committed)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+.uv/
+*.egg-info/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Turbo cache
+.turbo
+
+# Docker
+*.dockerignore
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Secrets
+*.pem
+*.key
+*.cert
+
+# Build artefacts
+*.tsbuildinfo

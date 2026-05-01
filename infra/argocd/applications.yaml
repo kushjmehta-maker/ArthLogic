@@ -1,0 +1,90 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: arthlogic
+  namespace: argocd
+spec:
+  description: Arthlogic Platform
+  sourceRepos:
+    - 'https://github.com/arthlogic/platform.git'
+  destinations:
+    - namespace: arthlogic-prod
+      server: https://kubernetes.default.svc
+    - namespace: arthlogic-staging
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  roles:
+    - name: admin
+      policies:
+        - p, proj:arthlogic:admin, applications, *, arthlogic/*, allow
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: arthlogic-prod
+  namespace: argocd
+  annotations:
+    argocd-image-updater.argoproj.io/image-list: >
+      api-gateway=123456789012.dkr.ecr.ap-south-1.amazonaws.com/arthlogic/api-gateway,
+      auth-service=123456789012.dkr.ecr.ap-south-1.amazonaws.com/arthlogic/auth-service
+    argocd-image-updater.argoproj.io/api-gateway.update-strategy: newest-build
+    argocd-image-updater.argoproj.io/auth-service.update-strategy: newest-build
+spec:
+  project: arthlogic
+  source:
+    repoURL: https://github.com/arthlogic/platform.git
+    targetRevision: main
+    path: infra/helm/arthlogic
+    helm:
+      releaseName: arthlogic
+      valueFiles:
+        - values.yaml
+        - values-prod.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: arthlogic-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: arthlogic-staging
+  namespace: argocd
+spec:
+  project: arthlogic
+  source:
+    repoURL: https://github.com/arthlogic/platform.git
+    targetRevision: develop
+    path: infra/helm/arthlogic
+    helm:
+      releaseName: arthlogic
+      valueFiles:
+        - values.yaml
+        - values-staging.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: arthlogic-staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

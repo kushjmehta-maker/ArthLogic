@@ -1,0 +1,147 @@
+global:
+  imageRegistry: "123456789012.dkr.ecr.ap-south-1.amazonaws.com"
+  imageTag: "latest"
+  imagePullPolicy: IfNotPresent
+
+  # Shared env vars injected into all services via Kubernetes Secrets
+  secretName: arthlogic-secrets
+  configMapName: arthlogic-config
+
+services:
+  api-gateway:
+    enabled: true
+    port: 4000
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 60
+
+  auth-service:
+    enabled: true
+    port: 3001
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+
+  user-service:
+    enabled: true
+    port: 3002
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+
+  broker-service:
+    enabled: true
+    port: 3003
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+
+  order-service:
+    enabled: true
+    port: 3004
+    replicas: 3
+    resources:
+      requests: { cpu: 250m, memory: 256Mi }
+      limits:   { cpu: 1000m, memory: 512Mi }
+    nodeSelector:
+      role: trading
+
+  risk-service:
+    enabled: true
+    port: 3005
+    replicas: 3
+    resources:
+      requests: { cpu: 250m, memory: 256Mi }
+      limits:   { cpu: 1000m, memory: 512Mi }
+    nodeSelector:
+      role: trading
+
+  portfolio-service:
+    enabled: true
+    port: 3006
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+
+  notification-service:
+    enabled: true
+    port: 3007
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 250m, memory: 256Mi }
+
+  billing-service:
+    enabled: true
+    port: 3008
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 250m, memory: 256Mi }
+
+  admin-bff:
+    enabled: true
+    port: 3009
+    replicas: 1
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 250m, memory: 256Mi }
+
+  strategy-engine:
+    enabled: true
+    port: 8001
+    replicas: 2
+    resources:
+      requests: { cpu: 500m, memory: 512Mi }
+      limits:   { cpu: 2000m, memory: 1Gi }
+
+  backtesting-engine:
+    enabled: true
+    port: 8002
+    replicas: 2
+    resources:
+      requests: { cpu: 1000m, memory: 1Gi }
+      limits:   { cpu: 4000m, memory: 4Gi }
+
+  web:
+    enabled: true
+    port: 3000
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits:   { cpu: 500m, memory: 512Mi }
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+
+ingress:
+  enabled: true
+  className: alb
+  annotations:
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:ap-south-1:123456789012:certificate/..."
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+  hosts:
+    - host: arthlogic.in
+      paths:
+        - path: /
+          pathType: Prefix
+          serviceName: web
+    - host: api.arthlogic.in
+      paths:
+        - path: /
+          pathType: Prefix
+          serviceName: api-gateway

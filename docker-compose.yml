@@ -1,0 +1,202 @@
+# Arthlogic — Local development infrastructure
+# Usage: make up  (or docker compose up -d)
+#
+# Services exposed on host:
+#   postgres        :5432
+#   redis           :6379
+#   redpanda        :9092 (Kafka), :8081 (schema registry)
+#   redpanda-console:8080
+#   minio           :9000 (S3 API), :9001 (console)
+#   mailhog         :1025 (SMTP), :8025 (UI)
+#   mock-broker     :3010
+
+name: arthlogic
+
+networks:
+  arthlogic-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  redpanda-data:
+  minio-data:
+
+services:
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: arthlogic-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: arthlogic_app
+      POSTGRES_PASSWORD: arthlogic_dev_password
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres-init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - arthlogic-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arthlogic_app"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ───────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: arthlogic-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - arthlogic-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redpanda (Kafka-compatible) ─────────────────────────────────────────────
+  redpanda:
+    image: redpandadata/redpanda:v24.1.9
+    container_name: arthlogic-redpanda
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --mode dev-container
+      - --smp 1
+      - --memory 512M
+      - --reserve-memory 0M
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:18082
+    ports:
+      - "19092:19092"  # external Kafka (from host use localhost:19092)
+      - "18081:18081"  # external schema registry
+      - "18082:18082"  # external HTTP proxy
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    networks:
+      - arthlogic-net
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # ── Redpanda Console (Kafka UI) ─────────────────────────────────────────────
+  redpanda-console:
+    image: redpandadata/console:v2.6.0
+    container_name: arthlogic-redpanda-console
+    restart: unless-stopped
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+    entrypoint: /bin/sh
+    command: >
+      -c '
+      cat > /tmp/config.yml << EOF
+      kafka:
+        brokers: ["redpanda:9092"]
+      schemaRegistry:
+        enabled: true
+        urls: ["http://redpanda:8081"]
+      EOF
+      /app/console'
+    ports:
+      - "8080:8080"
+    networks:
+      - arthlogic-net
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
+  # ── MinIO (S3-compatible object store) ──────────────────────────────────────
+  minio:
+    image: minio/minio:RELEASE.2024-07-04T14-25-45Z
+    container_name: arthlogic-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - arthlogic-net
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── MinIO bucket initialiser ────────────────────────────────────────────────
+  minio-init:
+    image: minio/mc:RELEASE.2024-07-03T20-17-25Z
+    container_name: arthlogic-minio-init
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    entrypoint: /bin/sh
+    command: >
+      -c '
+      until mc alias set local http://minio:9000 minioadmin minioadmin123; do
+        echo "Waiting for MinIO..."; sleep 2;
+      done
+      mc mb --ignore-existing local/arthlogic-reports
+      mc mb --ignore-existing local/arthlogic-audit
+      mc mb --ignore-existing local/arthlogic-kyc
+      echo "MinIO buckets ready"'
+    networks:
+      - arthlogic-net
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  # ── Mailhog (SMTP + Web UI) ─────────────────────────────────────────────────
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    container_name: arthlogic-mailhog
+    restart: unless-stopped
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    networks:
+      - arthlogic-net
+
+  # ── Mock Broker ─────────────────────────────────────────────────────────────
+  mock-broker:
+    build:
+      context: .
+      dockerfile: services/_mock-broker/Dockerfile
+    container_name: arthlogic-mock-broker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3010
+      HOST: 0.0.0.0
+      LOG_LEVEL: debug
+      BUILD_SHA: local
+      ORDER_FILL_DELAY_MS: 300
+      ORDER_REJECT_RATE: 0
+    ports:
+      - "3010:3010"
+    networks:
+      - arthlogic-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3010/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3

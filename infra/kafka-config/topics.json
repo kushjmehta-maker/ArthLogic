@@ -1,0 +1,13 @@
+{
+  "topics": [
+    { "name": "market_ticks",       "partitions": 4,  "replication": 1, "retention_ms": 86400000 },
+    { "name": "strategy_signals",   "partitions": 4,  "replication": 1, "retention_ms": 604800000 },
+    { "name": "order_intents",      "partitions": 4,  "replication": 1, "retention_ms": 604800000 },
+    { "name": "order_events",       "partitions": 8,  "replication": 1, "retention_ms": 2592000000 },
+    { "name": "trade_events",       "partitions": 8,  "replication": 1, "retention_ms": 2592000000 },
+    { "name": "risk_events",        "partitions": 4,  "replication": 1, "retention_ms": 7776000000 },
+    { "name": "user_notifications", "partitions": 4,  "replication": 1, "retention_ms": 604800000 },
+    { "name": "broker_health",      "partitions": 2,  "replication": 1, "retention_ms": 604800000 },
+    { "name": "audit_log",          "partitions": 8,  "replication": 1, "retention_ms": 31536000000 }
+  ]
+}

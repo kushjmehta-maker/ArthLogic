@@ -1,0 +1,41 @@
+// @arthlogic/common-types — Result type
+// A discriminated union for explicit error handling without exceptions.
+// Prefer this over try/catch in business logic layers.
+
+export type Ok<T> = {
+  readonly ok: true;
+  readonly value: T;
+};
+
+export type Err<E> = {
+  readonly ok: false;
+  readonly error: E;
+};
+
+export type Result<T, E = Error> = Ok<T> | Err<E>;
+
+export function ok<T>(value: T): Ok<T> {
+  return { ok: true, value };
+}
+
+export function err<E>(error: E): Err<E> {
+  return { ok: false, error };
+}
+
+export function isOk<T, E>(result: Result<T, E>): result is Ok<T> {
+  return result.ok === true;
+}
+
+export function isErr<T, E>(result: Result<T, E>): result is Err<E> {
+  return result.ok === false;
+}
+
+/** Unwrap or throw — only use at boundaries where you're certain */
+export function unwrap<T, E>(result: Result<T, E>): T {
+  if (!result.ok) {
+    throw result.error instanceof Error
+      ? result.error
+      : new Error(String(result.error));
+  }
+  return result.value;
+}

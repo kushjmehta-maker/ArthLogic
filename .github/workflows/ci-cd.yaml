@@ -1,0 +1,159 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REGISTRY: 123456789012.dkr.ecr.ap-south-1.amazonaws.com
+
+jobs:
+  # ─── Lint & Typecheck ─────────────────────────────────────────────────────
+  lint-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.0'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo typecheck lint
+
+  # ─── Tests ────────────────────────────────────────────────────────────────
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: arthlogic_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.0'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo test
+        env:
+          DATABASE_URL: postgresql://postgres:test@localhost:5432/arthlogic_test
+          REDIS_URL: redis://localhost:6379
+
+  # ─── Build & Push Docker Images ───────────────────────────────────────────
+  build-push:
+    name: Build & Push — ${{ matrix.service }}
+    needs: [lint-typecheck, test]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service:
+          - api-gateway
+          - auth-service
+          - user-service
+          - broker-service
+          - order-service
+          - risk-service
+          - portfolio-service
+          - notification-service
+          - billing-service
+          - admin-bff
+          - web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Build & push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ startsWith(matrix.service, 'web') && 'frontend/web/Dockerfile' || format('services/{0}/Dockerfile', matrix.service) }}
+          push: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/arthlogic/${{ matrix.service }}:${{ github.sha }}
+            ${{ env.ECR_REGISTRY }}/arthlogic/${{ matrix.service }}:${{ github.ref_name == 'main' && 'latest' || 'staging' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ─── Deploy to Staging ────────────────────────────────────────────────────
+  deploy-staging:
+    name: Deploy to Staging
+    needs: build-push
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: aws eks update-kubeconfig --name arthlogic-staging --region ${{ env.AWS_REGION }}
+      - name: Run migrations
+        run: |
+          for svc in auth-service user-service order-service risk-service portfolio-service billing-service notification-service admin-bff; do
+            kubectl -n arthlogic-staging run migration-$svc-$GITHUB_SHA \
+              --image=${{ env.ECR_REGISTRY }}/arthlogic/$svc:${{ github.sha }} \
+              --rm -it --restart=Never \
+              --env="DATABASE_URL=${{ secrets.STAGING_DATABASE_URL }}" \
+              -- node-pg-migrate -m migrations up || true
+          done
+      - name: Update image tags via ArgoCD
+        run: |
+          argocd app set arthlogic-staging \
+            --helm-set global.imageTag=${{ github.sha }}
+          argocd app sync arthlogic-staging --timeout 300
+
+  # ─── Deploy to Production ─────────────────────────────────────────────────
+  deploy-prod:
+    name: Deploy to Production
+    needs: build-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: aws eks update-kubeconfig --name arthlogic-prod --region ${{ env.AWS_REGION }}
+      - name: Sync ArgoCD
+        run: |
+          argocd app set arthlogic-prod \
+            --helm-set global.imageTag=${{ github.sha }}
+          argocd app sync arthlogic-prod --timeout 300
+      - name: Verify deployment health
+        run: |
+          for svc in api-gateway auth-service order-service risk-service; do
+            kubectl -n arthlogic-prod rollout status deploy/$svc --timeout=300s
+          done
